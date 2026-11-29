@@ -10,6 +10,7 @@ An Android-first companion for inspecting Unreal Engine game containers through 
 - Detection of `.pak`, `.utoc`, and `.ucas` files.
 - Results grouped by the first application-folder segment, with file paths and sizes.
 - Search/filter across game folder, filename, and path.
+- Staggered asset-load scheduler foundation: one container at a time, largest known files first, short batches with UI yields, and user-selected game priority.
 - Scan depth and entry-count limits with warnings.
 - No FTP upload, download, rename, delete, or file-write operations.
 
@@ -17,7 +18,7 @@ An Android-first companion for inspecting Unreal Engine game containers through 
 
 1. Improve application identification (including parsing `param.sfo` metadata where available).
 2. Add a game details screen that groups all discovered containers for one application.
-3. Integrate an Android-compatible Unreal archive parser for supported PAK and IoStore formats.
+3. Connect the staggered scheduler to an Android-compatible Unreal archive parser for supported PAK and IoStore formats. The scheduler is implemented as an engine-independent queue; actual parsing is not yet wired in.
 4. Add asset-tree browsing, search, metadata inspection, and supported previews.
 5. Export asset metadata to JSON, TXT, and CSV; add format-specific exports only when supported by the parser.
 6. Add automated tests and verify builds on physical Android devices.
