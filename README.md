@@ -1,26 +1,35 @@
 # FModel Mobile
 
-An Android companion for browsing Unreal Engine game containers from a PS4 over a read-only FTP connection.
+An Android-first companion for inspecting Unreal Engine game containers through a read-only FTP connection.
 
-## Current project status
+## Implemented in the current starter build
 
-This repository starts the Android app foundation. The first milestone is a read-only PS4 FTP browser that scans selected application directories for `.pak`, `.utoc`, and `.ucas` files and groups findings by game folder. It does not upload, rename, delete, or modify console files.
+- Kotlin + Jetpack Compose Android application.
+- FTP connection form with configurable host, port, username, password, and start directory.
+- Read-only recursive directory scan.
+- Detection of `.pak`, `.utoc`, and `.ucas` files.
+- Results grouped by the first application-folder segment, with file paths and sizes.
+- Search/filter across game folder, filename, and path.
+- Scan depth and entry-count limits with warnings.
+- No FTP upload, download, rename, delete, or file-write operations.
 
-## Planned milestones
+## Planned next milestones
 
-1. Android connection screen (host, port, username, password, start directory).
-2. Read-only FTP directory listing and recursive container scan with depth/file limits.
-3. Results grouped by app folder, with paths, sizes, and container types.
-4. Asset/container parsing for supported Unreal Engine versions and formats.
-5. Metadata export to JSON, TXT, and CSV; supported preview/export formats as parsers are added.
+1. Improve application identification (including parsing `param.sfo` metadata where available).
+2. Add a game details screen that groups all discovered containers for one application.
+3. Integrate an Android-compatible Unreal archive parser for supported PAK and IoStore formats.
+4. Add asset-tree browsing, search, metadata inspection, and supported previews.
+5. Export asset metadata to JSON, TXT, and CSV; add format-specific exports only when supported by the parser.
+6. Add automated tests and verify builds on physical Android devices.
 
 ## Important limitations
 
-- FTP only exposes files and folders the console's FTP service makes visible to the connected account.
-- Game names/title IDs may need an SFO metadata reader; folder names are used as a fallback.
-- Encrypted or unsupported containers are reported as such. The app does not bypass encryption or access controls.
-- This is an early development scaffold, not a ready-to-install APK.
+- FTP only exposes paths visible to the FTP service and account.
+- A folder name is a fallback label, not proof of a game's identity.
+- Encrypted containers require keys and mappings that the user is authorized to use.
+- PAK and IoStore support depends on the parser version, game version, mappings, and available codecs.
+- This is an early development build, not a finished FModel replacement or a verified installable APK.
 
 ## Build
 
-Open the project in Android Studio and let Gradle sync. Build the `app` configuration for an Android device.
+Open the project in Android Studio and allow Gradle to sync. Build the `app` configuration for an Android device, or run the repository's Android GitHub Actions workflow.
