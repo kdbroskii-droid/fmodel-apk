@@ -59,7 +59,7 @@ private fun FModelMobileApp() {
         if (uri != null) {
             runCatching {
                 val output = context.contentResolver.openOutputStream(uri)
-                    ?: error("Could not open the selected save location.")
+                    ?: throw IllegalStateException("Could not open the selected save location.")
                 output.bufferedWriter().use { it.write(pendingExport) }
             }.onSuccess {
                 exportStatus = "Export saved successfully."
