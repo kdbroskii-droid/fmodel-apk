@@ -232,8 +232,8 @@ private fun FModelMobileApp() {
                         item {
                             ElevatedCard {
                                 Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text("Asset inspection", style = MaterialTheme.typography.titleMedium)
-                                    Text("The FTP scan has identified the containers. Unreal asset parsing and previews are the next development stage; this screen does not claim to decode the game yet.",
+                                    Text("Low-lag asset loading", style = MaterialTheme.typography.titleMedium)
+                                    Text("The loading scheduler is in place for the parser: one container at a time, largest files first, in short batches. Selecting a game will move its remaining containers to the front of the queue. Actual Unreal asset decoding and previews are still to be integrated.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
