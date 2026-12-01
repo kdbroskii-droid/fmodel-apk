@@ -1,107 +1,84 @@
 package com.kdbroskii.fmodelmobile.search
 
-import com.kdbroskii.fmodelmobile.data.AssetMetadata
+import com.kdbroskii.fmodelmobile.database.IndexedAssetEntity
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import java.util.PriorityQueue
 
 /**
- * Multi-keyword, typo-tolerant search over indexed assets.
+ * Multi-word search over the parser-built asset index.
  *
- * Entirely data-driven: it searches whatever [AssetMetadata] the parser has
- * already populated in Room (via AssetDao) — there is no hardcoded list of
- * asset or game names anywhere in this file. Add a new game, a new container,
- * a new asset type, and search works on it automatically because it's reading
- * from the same source of truth the rest of the app uses.
+ * Every typed word must match at least one word of the asset's path (AND across typed words).
+ * "build stair" therefore finds "buildplaceddown-stair": "build" is inside the first word and
+ * "stair" is the last. Pages are read from the database one at a time and only the best results
+ * are kept, so memory stays flat even for games with hundreds of thousands of files.
  *
- * Matching rule: every word in the query must match at least one token in
- * the asset's name or internal path (AND across query words, OR across
- * tokens within a word) — see FuzzyMatcher for what counts as a "match"
- * (exact, substring, or small edit distance).
- *
- * Example: query "build stair" matches an asset named "BuildPlacedDown_Stair"
- * because "build" matches the "build" token and "stair" matches the "stair"
- * token — the extra "placed"/"down" tokens in between don't need to match
- * anything in the query.
+ * EXACT mode is fast (equal / prefix / substring). FUZZY mode additionally accepts typos and is
+ * slower, so the UI runs EXACT first and FUZZY only when that finds few results.
  */
 object AssetSearcher {
 
-    /** A single scored result, ready to render. Higher score = better match. */
-    data class SearchResult(
-        val asset: AssetMetadata,
-        val score: Double
-    )
+    enum class Mode { EXACT, FUZZY }
 
-    /** Precomputed token set for one asset, so re-searching doesn't re-tokenize every time. */
-    data class IndexedAsset(
-        val asset: AssetMetadata,
-        val nameTokens: List<String>,
-        val pathTokens: List<String>
-    )
+    data class SearchResult(val asset: IndexedAssetEntity, val score: Double)
 
-    fun buildIndex(assets: List<AssetMetadata>): List<IndexedAsset> =
-        assets.map { asset ->
-            IndexedAsset(
-                asset = asset,
-                nameTokens = AssetTokenizer.tokenize(asset.assetName),
-                pathTokens = AssetTokenizer.tokenize(asset.internalPath)
-            )
-        }
+    suspend fun search(
+        query: String,
+        mode: Mode,
+        limit: Int = 200,
+        pageSize: Int = 4000,
+        fetchPage: suspend (afterId: Long, pageSize: Int) -> List<IndexedAssetEntity>
+    ): List<SearchResult> {
+        val words = AssetTokenizer.tokenize(query).distinct()
+        if (words.isEmpty()) return emptyList()
 
-    /**
-     * Searches [index] for [query], returning matches sorted best-first.
-     * An empty or blank query returns an empty list rather than "everything",
-     * so callers can distinguish "no query yet" from "no results".
-     */
-    fun search(index: List<IndexedAsset>, query: String, limit: Int = 200): List<SearchResult> {
-        val queryWords = AssetTokenizer.tokenize(query)
-        if (queryWords.isEmpty()) return emptyList()
-
-        val results = mutableListOf<SearchResult>()
-
-        for (indexed in index) {
-            val allTokens = indexed.nameTokens + indexed.pathTokens
-            if (allTokens.isEmpty()) continue
-
-            var totalScore = 0.0
-            var allWordsMatched = true
-
-            for (queryWord in queryWords) {
-                val bestForWord = bestTokenScore(allTokens, queryWord)
-                if (bestForWord == null) {
-                    allWordsMatched = false
-                    break
+        val heap = PriorityQueue<SearchResult>(limit + 1, compareBy<SearchResult> { it.score })
+        var afterId = 0L
+        while (true) {
+            val page = fetchPage(afterId, pageSize)
+            if (page.isEmpty()) break
+            for (entity in page) {
+                val score = scoreEntity(entity, words, mode) ?: continue
+                if (heap.size < limit) {
+                    heap.add(SearchResult(entity, score))
+                } else {
+                    val worst = heap.peek()
+                    if (worst != null && score > worst.score) {
+                        heap.poll()
+                        heap.add(SearchResult(entity, score))
+                    }
                 }
-                totalScore += bestForWord
             }
+            afterId = page[page.size - 1].id
+            currentCoroutineContext().ensureActive()
+            if (page.size < pageSize) break
+        }
+        return heap.sortedByDescending { it.score }
+    }
 
-            if (allWordsMatched) {
-                // Slight boost for matches in the asset name itself vs. just the path,
-                // since the name is usually the more meaningful identifier to the user.
-                val nameBoost = if (queryWords.any { qw -> indexed.nameTokens.any { FuzzyMatcher.tokensMatch(it, qw) } }) 0.25 else 0.0
-                results.add(SearchResult(indexed.asset, totalScore + nameBoost))
+    private fun scoreEntity(e: IndexedAssetEntity, words: List<String>, mode: Mode): Double? {
+        val tokens = e.searchTokens.split(' ')
+        var total = 0.0
+        for (w in words) {
+            var best: Double? = null
+            for (t in tokens) {
+                if (t.isEmpty()) continue
+                val s = FuzzyMatcher.exactScore(t, w)
+                if (s != null && (best == null || s > best)) best = s
             }
+            if (best == null && mode == Mode.FUZZY) {
+                for (t in tokens) {
+                    if (t.isEmpty()) continue
+                    val s = FuzzyMatcher.fuzzyScore(t, w)
+                    if (s != null && (best == null || s > best)) best = s
+                }
+            }
+            if (best == null) return null
+            total += best
         }
-
-        return results.sortedByDescending { it.score }.take(limit)
+        val name = e.assetName.lowercase()
+        if (words.any { name.contains(it) }) total += 0.25
+        total -= e.internalPath.length * 0.001
+        return total
     }
-
-    /** Returns the best (highest) match score among [tokens] for [queryWord], or null if none match. */
-    private fun bestTokenScore(tokens: List<String>, queryWord: String): Double? {
-        var best: Double? = null
-        for (token in tokens) {
-            if (!FuzzyMatcher.tokensMatch(token, queryWord)) continue
-            val score = scoreMatch(token, queryWord)
-            if (best == null || score > best) best = score
-        }
-        return best
-    }
-
-    private fun scoreMatch(token: String, queryWord: String): Double {
-        if (token == queryWord) return 3.0
-        if (token.startsWith(queryWord) || queryWord.startsWith(token)) return 2.0
-        if (token.contains(queryWord) || queryWord.contains(token)) return 1.5
-        // Fuzzy (edit-distance) match — score inversely to distance so closer typos rank higher.
-        val distance = FuzzyMatcher.levenshtein(token, queryWord)
-        return (1.0 - (distance.toDouble() / max(token.length, queryWord.length))).coerceAtLeast(0.1)
-    }
-
-    private fun max(a: Int, b: Int) = if (a > b) a else b
 }
