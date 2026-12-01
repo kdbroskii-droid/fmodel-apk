@@ -2,37 +2,35 @@ package com.kdbroskii.fmodelmobile.data
 
 import com.kdbroskii.fmodelmobile.database.IndexedAssetDao
 import com.kdbroskii.fmodelmobile.database.IndexedAssetEntity
+import com.kdbroskii.fmodelmobile.search.AssetTokenizer
 
 /**
- * The single source of truth for "what assets has the parser actually indexed."
- *
- * Nothing in this class, or anywhere upstream of it, hardcodes an asset or
- * game name — rows only exist here once a real parser run
- * (parser/ParserDispatcher -> UnrealParser.indexContainer) writes them via
- * [recordIndexedAssets]. Search reads exclusively through this repository.
+ * The one place the rest of the app reads and writes indexed assets. Rows exist only because a
+ * parser produced them from a real archive; nothing here knows any game's file names.
  */
-class AssetRepository(private val indexedAssetDao: IndexedAssetDao) {
+class AssetRepository(private val dao: IndexedAssetDao) {
 
-    suspend fun recordIndexedAssets(containerPath: String, assets: List<AssetMetadata>) {
-        // Replace this container's rows wholesale so a re-index doesn't leave stale entries
-        // behind if the archive's contents changed between scans.
-        indexedAssetDao.deleteAssetsForContainer(containerPath)
-        if (assets.isEmpty()) return
-        indexedAssetDao.upsertAssets(assets.map { it.toEntity() })
+    suspend fun clearContainer(containerPath: String) = dao.deleteForContainer(containerPath)
+
+    suspend fun insertBatch(container: DetectedContainer, batch: List<AssetMetadata>) {
+        dao.insertAll(batch.map { it.toEntity(container) })
     }
 
-    suspend fun getAllIndexedAssets(): List<AssetMetadata> =
-        indexedAssetDao.getAllAssets().map { it.toDomain() }
+    suspend fun page(afterId: Long, limit: Int): List<IndexedAssetEntity> = dao.page(afterId, limit)
 
-    suspend fun getAssetsForContainers(containerPaths: List<String>): List<AssetMetadata> =
-        indexedAssetDao.getAssetsForContainers(containerPaths).map { it.toDomain() }
+    suspend fun pageForGame(gameFolder: String, afterId: Long, limit: Int): List<IndexedAssetEntity> =
+        dao.pageForGame(gameFolder, afterId, limit)
 
-    suspend fun getAssetsForContainer(containerPath: String): List<AssetMetadata> =
-        indexedAssetDao.getAssetsForContainer(containerPath).map { it.toDomain() }
+    suspend fun filesInDir(gameFolder: String, dir: String, limit: Int): List<IndexedAssetEntity> =
+        dao.filesInDir(gameFolder, dir, limit)
 
-    suspend fun indexedAssetCount(): Int = indexedAssetDao.countAssets()
+    suspend fun directoriesForGame(gameFolder: String): List<String> = dao.distinctDirs(gameFolder)
 
-    private fun AssetMetadata.toEntity() = IndexedAssetEntity(
+    suspend fun count(): Int = dao.count()
+
+    suspend fun countForGame(gameFolder: String): Int = dao.countForGame(gameFolder)
+
+    private fun AssetMetadata.toEntity(container: DetectedContainer) = IndexedAssetEntity(
         internalPath = internalPath,
         assetName = assetName,
         extension = extension,
@@ -40,19 +38,10 @@ class AssetRepository(private val indexedAssetDao: IndexedAssetDao) {
         originalSize = originalSize,
         compressedSize = compressedSize,
         containerSource = containerSource,
+        gameFolder = container.gameFolder,
+        parentDir = internalPath.substringBeforeLast('/', ""),
+        searchTokens = AssetTokenizer.tokenize(internalPath).joinToString(" "),
         stage = stage.name,
-        requiresEncryptionKey = requiresEncryptionKey
-    )
-
-    private fun IndexedAssetEntity.toDomain() = AssetMetadata(
-        internalPath = internalPath,
-        assetName = assetName,
-        extension = extension,
-        assetType = assetType,
-        originalSize = originalSize,
-        compressedSize = compressedSize,
-        containerSource = containerSource,
-        stage = runCatching { AssetProcessingStage.valueOf(stage) }.getOrDefault(AssetProcessingStage.DISCOVERED),
         requiresEncryptionKey = requiresEncryptionKey
     )
 }
