@@ -2,172 +2,262 @@ package com.kdbroskii.fmodelmobile.data
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+import java.util.PriorityQueue
 
 /**
- * Single-worker, memory-conscious scheduler for the future Unreal asset parser.
+ * Background queue that indexes containers a few at a time so the phone stays responsive.
  *
- * - Processes one container at a time (never parallel-decompiles large archives).
- * - Starts with the largest known containers first.
- * - Yields after a small batch so the UI can remain responsive.
- * - A user-selected game is promoted ahead of the remaining background queue.
- *
- * The processor must parse incrementally and release per-container resources before
- * returning. This class deliberately does not download or modify FTP files.
+ * - Default is one container at a time (configurable, 1 to 4), with a short pause between batches.
+ * - Background order is largest file first. A container of unknown size is queued last.
+ * - Opening a game or container moves its pending work to a priority queue that always runs first.
+ * - A container already running is never started twice.
+ * - Progress is a plain count of finished containers, never an invented percentage or time estimate.
  */
 class StaggeredAssetLoadScheduler(
     private val scope: CoroutineScope,
-    private val batchSize: Int = 2,
-    private val pauseBetweenBatchesMs: Long = 24L,
-    private val processor: suspend (ScanItem) -> Unit
+    initialBatchSize: Int = 1,
+    private val pauseBetweenBatchesMs: Long = 25L,
+    private val processor: suspend (DetectedContainer, (ContainerLoadState, String?) -> Unit) -> ContainerInfo
 ) {
-    init {
-        require(batchSize >= 1)
-        require(pauseBetweenBatchesMs >= 0)
+
+    data class Progress(
+        val completed: Int,
+        val total: Int,
+        val runningFiles: List<String>,
+        val failed: Int,
+        val errors: List<String>
+    )
+
+    private val lock = Any()
+    private val infoMap = LinkedHashMap<String, ContainerInfo>()
+    private val known = HashMap<String, DetectedContainer>()
+    private val background = PriorityQueue<DetectedContainer>(
+        16,
+        compareByDescending<DetectedContainer> { it.sizeBytes ?: -1L }
+    )
+    private val priority = ArrayDeque<DetectedContainer>()
+    private val running = HashMap<String, Job>()
+    private var workerRunning = false
+
+    @Volatile private var batchSize: Int = initialBatchSize.coerceIn(1, 4)
+
+    private val _containerInfo = MutableStateFlow<Map<String, ContainerInfo>>(emptyMap())
+    val containerInfo: StateFlow<Map<String, ContainerInfo>> = _containerInfo
+
+    private val _progress = MutableStateFlow(Progress(0, 0, emptyList(), 0, emptyList()))
+    val progress: StateFlow<Progress> = _progress
+
+    fun setBatchSize(size: Int) {
+        batchSize = size.coerceIn(1, 4)
     }
 
-    private val lock = Mutex()
-    private val _state = MutableStateFlow(AssetLoadState())
-    val state: StateFlow<AssetLoadState> = _state.asStateFlow()
-
-    private var pending = mutableListOf<ScanItem>()
-    private var preferredGame: String? = null
-    private var worker: Job? = null
-    private var cancelled = false
-
-    suspend fun start(items: List<ScanItem>) {
-        lock.withLock {
-            worker?.cancel()
-            cancelled = false
-            preferredGame = null
-            pending = items.distinctBy { it.path }
-                .sortedWith(compareByDescending<ScanItem> { it.sizeBytes ?: -1L }
-                    .thenBy { it.path.lowercase() })
-                .toMutableList()
-            _state.value = AssetLoadState(
-                total = pending.size,
-                queued = pending.size,
-                phase = if (pending.isEmpty()) AssetLoadPhase.COMPLETE else AssetLoadPhase.QUEUED
-            )
-            if (pending.isNotEmpty()) worker = scope.launch { runQueue() }
-        }
-    }
-
-    /** Move every not-yet-processed container belonging to this game to the front. */
-    suspend fun prioritize(gameFolder: String) {
-        lock.withLock {
-            if (pending.none { it.appFolder == gameFolder }) return
-            preferredGame = gameFolder
-            _state.value = _state.value.copy(
-                preferredGame = gameFolder,
-                phase = if (_state.value.phase == AssetLoadPhase.RUNNING)
-                    AssetLoadPhase.PRIORITY_QUEUED else AssetLoadPhase.PRIORITY_QUEUED
-            )
-        }
-    }
-
-    suspend fun cancel() {
-        lock.withLock {
-            cancelled = true
-            worker?.cancel()
-            worker = null
-            pending.clear()
-            _state.value = _state.value.copy(
-                queued = 0,
-                phase = AssetLoadPhase.CANCELLED,
-                currentPath = null
-            )
-        }
-    }
-
-    private suspend fun runQueue() {
-        var completedInBatch = 0
-        try {
-            while (true) {
-                val next = lock.withLock {
-                    if (cancelled || pending.isEmpty()) null
-                    else {
-                        val preferred = preferredGame
-                        val index = if (preferred == null) 0 else
-                            pending.indexOfFirst { it.appFolder == preferred }.let { if (it >= 0) it else 0 }
-                        val item = pending.removeAt(index)
-                        if (preferred != null && pending.none { it.appFolder == preferred }) {
-                            preferredGame = null
-                        }
-                        _state.value = _state.value.copy(
-                            phase = AssetLoadPhase.RUNNING,
-                            currentPath = item.path,
-                            queued = pending.size,
-                            preferredGame = preferredGame
-                        )
-                        item
-                    }
-                } ?: break
-
-                processor(next)
-
-                lock.withLock {
-                    _state.value = _state.value.copy(
-                        completed = _state.value.completed + 1,
-                        queued = pending.size,
-                        currentPath = null
+    /** Adds containers. Ones already marked COMPLETE (unchanged since the last index) are not re-run. */
+    fun enqueue(containers: List<DetectedContainer>) {
+        synchronized(lock) {
+            for (c in containers) {
+                val existing = infoMap[c.path]?.state
+                if (existing != null && (existing.isPending || existing.isRunning)) continue
+                known[c.path] = c
+                background.removeIf { it.path == c.path }
+                priority.removeAll { it.path == c.path }
+                if (c.state == ContainerLoadState.COMPLETE) {
+                    infoMap[c.path] = ContainerInfo(
+                        ContainerLoadState.COMPLETE,
+                        "${c.assetCount} files (saved from an earlier index)",
+                        c.assetCount
                     )
-                }
-                completedInBatch++
-                if (completedInBatch >= batchSize) {
-                    completedInBatch = 0
-                    yield()
-                    if (pauseBetweenBatchesMs > 0) delay(pauseBetweenBatchesMs)
                 } else {
-                    yield()
+                    infoMap[c.path] = ContainerInfo(ContainerLoadState.QUEUED)
+                    background.add(c)
                 }
             }
+            publishLocked()
+        }
+        ensureWorker()
+    }
 
-            lock.withLock {
-                if (!cancelled) {
-                    _state.value = _state.value.copy(
-                        phase = AssetLoadPhase.COMPLETE,
-                        currentPath = null,
-                        queued = 0,
-                        preferredGame = null
-                    )
-                }
-            }
-        } catch (cancel: CancellationException) {
-            throw cancel
-        } catch (error: Exception) {
-            lock.withLock {
-                _state.value = _state.value.copy(
-                    phase = AssetLoadPhase.ERROR,
-                    currentPath = null,
-                    error = error.message ?: "Asset processing failed."
-                )
+    /** The user opened this container: run it before ordinary background work. */
+    fun prioritize(path: String) {
+        synchronized(lock) {
+            val state = infoMap[path]?.state
+            val c = known[path]
+            if (state == ContainerLoadState.QUEUED && c != null && background.remove(c)) {
+                priority.addFirst(c)
+                infoMap[path] = ContainerInfo(ContainerLoadState.PRIORITY_QUEUED)
+                publishLocked()
             }
         }
+        ensureWorker()
     }
-}
 
-enum class AssetLoadPhase {
-    IDLE, QUEUED, PRIORITY_QUEUED, RUNNING, COMPLETE, CANCELLED, ERROR
-}
+    /** The user opened this game: move all of its pending containers (largest first) to the priority queue. */
+    fun prioritizeGame(gameFolder: String) {
+        synchronized(lock) {
+            val items = background.filter { it.gameFolder == gameFolder }
+                .sortedByDescending { it.sizeBytes ?: -1L }
+            for (c in items.asReversed()) {
+                background.remove(c)
+                priority.addFirst(c)
+                infoMap[c.path] = ContainerInfo(ContainerLoadState.PRIORITY_QUEUED)
+            }
+            if (items.isNotEmpty()) publishLocked()
+        }
+        ensureWorker()
+    }
 
-data class AssetLoadState(
-    val phase: AssetLoadPhase = AssetLoadPhase.IDLE,
-    val total: Int = 0,
-    val completed: Int = 0,
-    val queued: Int = 0,
-    val currentPath: String? = null,
-    val preferredGame: String? = null,
-    val error: String? = null
-) {
-    val progress: Float
-        get() = if (total == 0) 0f else completed.toFloat() / total.toFloat()
+    /** Runs a failed, encrypted or cancelled container again (for example after adding an AES key). */
+    fun retry(path: String) {
+        synchronized(lock) {
+            val c = known[path] ?: return
+            val state = infoMap[path]?.state
+            if (state != null && (state.isPending || state.isRunning)) return
+            background.removeIf { it.path == path }
+            priority.removeAll { it.path == path }
+            priority.addFirst(c)
+            infoMap[path] = ContainerInfo(ContainerLoadState.PRIORITY_QUEUED)
+            publishLocked()
+        }
+        ensureWorker()
+    }
+
+    fun cancel(path: String) {
+        synchronized(lock) {
+            background.removeIf { it.path == path }
+            priority.removeAll { it.path == path }
+            val state = infoMap[path]?.state
+            if (state != null && !state.isTerminal) {
+                infoMap[path] = ContainerInfo(ContainerLoadState.CANCELLED, "Cancelled")
+            }
+            running[path]?.cancel()
+            publishLocked()
+        }
+    }
+
+    fun cancelAll() {
+        val paths = synchronized(lock) { infoMap.keys.toList() }
+        for (p in paths) cancel(p)
+    }
+
+    /** Forgets everything (used when the saved index is cleared). */
+    fun reset() {
+        synchronized(lock) {
+            for (job in running.values) job.cancel()
+            running.clear()
+            background.clear()
+            priority.clear()
+            infoMap.clear()
+            known.clear()
+            publishLocked()
+        }
+    }
+
+    private fun ensureWorker() {
+        scope.launch(Dispatchers.Default) { runLoop() }
+    }
+
+    private suspend fun runLoop() {
+        val mayStart = synchronized(lock) {
+            if (workerRunning) false else {
+                workerRunning = true
+                true
+            }
+        }
+        if (!mayStart) return
+
+        while (true) {
+            val batch: List<DetectedContainer> = synchronized(lock) {
+                val taken = takeBatchLocked()
+                if (taken.isEmpty()) workerRunning = false
+                taken
+            }
+            if (batch.isEmpty()) return
+
+            val jobs = batch.map { c -> scope.launch(Dispatchers.Default) { processOne(c) } }
+            synchronized(lock) {
+                for (i in batch.indices) running[batch[i].path] = jobs[i]
+            }
+            jobs.joinAll()
+            synchronized(lock) {
+                for (c in batch) running.remove(c.path)
+            }
+            delay(pauseBetweenBatchesMs)
+            yield()
+        }
+    }
+
+    private fun takeBatchLocked(): List<DetectedContainer> {
+        val out = ArrayList<DetectedContainer>()
+        while (out.size < batchSize) {
+            val next: DetectedContainer = if (priority.isNotEmpty()) {
+                priority.removeFirst()
+            } else {
+                background.poll() ?: break
+            }
+            val state = infoMap[next.path]?.state
+            if (state == null || !state.isPending) continue
+            infoMap[next.path] = ContainerInfo(ContainerLoadState.LOADING, "Starting")
+            out.add(next)
+        }
+        if (out.isNotEmpty()) publishLocked()
+        return out
+    }
+
+    private suspend fun processOne(c: DetectedContainer) {
+        val onStage: (ContainerLoadState, String?) -> Unit = { state, message ->
+            synchronized(lock) {
+                val current = infoMap[c.path]?.state
+                if (current != null && current.isRunning) {
+                    infoMap[c.path] = ContainerInfo(state, message)
+                    publishLocked()
+                }
+            }
+        }
+        val result: ContainerInfo = try {
+            processor(c, onStage)
+        } catch (e: CancellationException) {
+            synchronized(lock) {
+                infoMap[c.path] = ContainerInfo(ContainerLoadState.CANCELLED, "Cancelled")
+                publishLocked()
+            }
+            throw e
+        } catch (e: Exception) {
+            ContainerInfo(ContainerLoadState.FAILED, e.message ?: e.javaClass.simpleName)
+        }
+        synchronized(lock) {
+            // A cancel that arrived just as the work finished wins.
+            if (infoMap[c.path]?.state != ContainerLoadState.CANCELLED) {
+                infoMap[c.path] = result
+            }
+            publishLocked()
+        }
+    }
+
+    private fun publishLocked() {
+        _containerInfo.value = LinkedHashMap(infoMap)
+        var completed = 0
+        var failed = 0
+        val current = ArrayList<String>()
+        val errors = ArrayList<String>()
+        for ((path, info) in infoMap) {
+            val name = path.substringAfterLast('/')
+            when {
+                info.state == ContainerLoadState.FAILED -> {
+                    completed++
+                    failed++
+                    errors.add("$name: ${info.message ?: "failed"}")
+                }
+                info.state.isTerminal -> completed++
+                info.state.isRunning -> current.add(name)
+            }
+        }
+        _progress.value = Progress(completed, infoMap.size, current, failed, errors.takeLast(20))
+    }
 }
