@@ -18,16 +18,15 @@ class FtpFileBrowser(private val ftp: FtpConnectionManager) {
     suspend fun listDirectory(path: String): FtpListResult {
         val normalized = normalizePath(path)
         return try {
-            val files: Array<FTPFile?> = ftp.useClient { client ->
-                val listed: Array<FTPFile?>? = client.listFiles(normalized)
-                listed ?: arrayOfNulls<FTPFile>(0)
+            val files: List<FTPFile> = ftp.useClient { client ->
+                val listed: Array<FTPFile>? = client.listFiles(normalized)
+                listed?.toList() ?: emptyList()
             }
             val entries = ArrayList<FtpEntry>(files.size)
             for (f in files) {
-                if (f == null) continue
-                val n: String? = f.name
-                if (n.isNullOrEmpty() || n == "." || n == "..") continue
-                entries.add(toEntry(f, n, normalized))
+                val name: String = f.name ?: continue
+                if (name.isEmpty() || name == "." || name == "..") continue
+                entries.add(toEntry(f, name, normalized))
             }
             entries.sortWith(compareByDescending<FtpEntry> { it.isDirectory }.thenBy { it.name.lowercase() })
             FtpListResult.Success(entries)
