@@ -27,7 +27,7 @@ Everything shown in the app comes from the archives themselves. No game or asset
 
 ## Status
 
-This code has been written but not yet compiled or run on a device. The first build is the GitHub Actions workflow in `.github/workflows/android.yml`, which uploads a debug APK. Expect compile errors on the first run and fix them from the build log.
+The first CI build failed on compile errors. Fixes for the FTP listing and FTP client setup are pushed. Remaining errors, if any, show in the "Android build" run log under Actions. Fix them from that log.
 
 ## Read-only guarantee
 
