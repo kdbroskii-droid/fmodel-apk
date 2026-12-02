@@ -1,18 +1,20 @@
 package com.kdbroskii.fmodelmobile.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,93 +23,96 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.kdbroskii.fmodelmobile.data.AssetRepository
+import com.kdbroskii.fmodelmobile.AppContainer
+import com.kdbroskii.fmodelmobile.database.IndexedAssetEntity
 import com.kdbroskii.fmodelmobile.search.AssetSearcher
-import kotlinx.coroutines.Dispatchers
+import com.kdbroskii.fmodelmobile.ui.components.AssetDetailsDialog
+import com.kdbroskii.fmodelmobile.ui.components.ScreenHeader
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 /**
- * Lets the user search across every asset the parser has indexed so far,
- * across all scanned games and containers. Matching is multi-keyword and
- * typo-tolerant (see search/AssetSearcher.kt) — e.g. "build stair" will find
- * an asset named "BuildPlacedDown_Stair".
- *
- * The underlying corpus is whatever AssetRepository currently holds, which is
- * populated exclusively by parser output — there's nothing game-specific
- * hardcoded here.
+ * Searches every indexed file. Words may be typed out of order and may contain typos
+ * ("build stair" finds "buildplaceddown-stair"). The fast exact pass runs first; the typo-tolerant
+ * pass runs only when the exact pass finds few results.
  */
 @Composable
-fun SearchScreen(assetRepository: AssetRepository) {
+fun SearchScreen(app: AppContainer) {
     var query by remember { mutableStateOf("") }
-    var index by remember { mutableStateOf<List<AssetSearcher.IndexedAsset>>(emptyList()) }
     var results by remember { mutableStateOf<List<AssetSearcher.SearchResult>>(emptyList()) }
-    var isLoadingIndex by remember { mutableStateOf(true) }
-    var isSearching by remember { mutableStateOf(false) }
-    var totalIndexedCount by remember { mutableStateOf(0) }
+    var searching by remember { mutableStateOf(false) }
+    var usedFuzzy by remember { mutableStateOf(false) }
+    var total by remember { mutableStateOf(0) }
+    var selected by remember { mutableStateOf<IndexedAssetEntity?>(null) }
 
-    // Build (or rebuild) the search index from whatever the parser has written so far.
-    LaunchedEffect(Unit) {
-        isLoadingIndex = true
-        val assets = assetRepository.getAllIndexedAssets()
-        totalIndexedCount = assets.size
-        index = withContext(Dispatchers.Default) { AssetSearcher.buildIndex(assets) }
-        isLoadingIndex = false
-    }
+    LaunchedEffect(Unit) { total = app.assetRepository.count() }
 
-    // Debounce: wait for the user to pause typing before actually searching,
-    // so every keystroke doesn't trigger a full re-score of the index.
-    LaunchedEffect(query, index) {
+    LaunchedEffect(query) {
         if (query.isBlank()) {
             results = emptyList()
+            searching = false
+            usedFuzzy = false
             return@LaunchedEffect
         }
-        isSearching = true
-        delay(250)
-        val computed = withContext(Dispatchers.Default) { AssetSearcher.search(index, query) }
-        results = computed
-        isSearching = false
+        searching = true
+        delay(300)
+        val fetch: suspend (Long, Int) -> List<IndexedAssetEntity> = { after, size ->
+            app.assetRepository.page(after, size)
+        }
+        val exact = AssetSearcher.search(query, AssetSearcher.Mode.EXACT, fetchPage = fetch)
+        if (exact.size >= 20) {
+            results = exact
+            usedFuzzy = false
+        } else {
+            results = AssetSearcher.search(query, AssetSearcher.Mode.FUZZY, fetchPage = fetch)
+            usedFuzzy = true
+        }
+        searching = false
     }
 
-    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        Text("Search Assets", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 12.dp))
-
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text("Search by name or path (typos OK)") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true
-        )
-
-        Text(
-            if (isLoadingIndex) "Loading index…" else "$totalIndexedCount asset(s) indexed so far",
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.padding(top = 8.dp, bottom = 12.dp)
-        )
-
-        if (isSearching) {
-            CircularProgressIndicator(modifier = Modifier.padding(bottom = 12.dp))
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item { ScreenHeader("Search", "$total indexed files. Typos and out-of-order words are allowed.") }
+        item {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Words from the file path") },
+                placeholder = { Text("e.g. build stair") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                singleLine = true
+            )
         }
-
-        if (query.isNotBlank() && !isSearching && results.isEmpty()) {
-            Text("No matches for \"$query\".")
+        item {
+            when {
+                searching -> CircularProgressIndicator()
+                query.isNotBlank() && results.isEmpty() -> Text("No matches for \"$query\".")
+                results.isNotEmpty() -> Text(
+                    "${results.size} result(s)" + if (usedFuzzy) " (typo-tolerant match)" else "",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
-
-        LazyColumn {
-            items(results) { result ->
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
-                    Text(result.asset.assetName, style = MaterialTheme.typography.bodyLarge)
-                    Text(result.asset.internalPath, style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        "${result.asset.assetType ?: "unknown type"} · " +
-                            "${result.asset.originalSize ?: "?"} bytes · " +
-                            "from ${result.asset.containerSource.substringAfterLast('/')}",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
+        items(results, key = { it.asset.id }) { r ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { selected = r.asset }
+                    .padding(vertical = 8.dp)
+            ) {
+                Text(r.asset.assetName, style = MaterialTheme.typography.bodyLarge)
+                Text(r.asset.internalPath, style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "${r.asset.assetType ?: "unknown type"} · from ${r.asset.containerSource.substringAfterLast('/')}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
+
+    selected?.let { asset -> AssetDetailsDialog(asset) { selected = null } }
 }
