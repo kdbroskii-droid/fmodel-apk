@@ -10,6 +10,7 @@ import org.apache.commons.net.ftp.FTPClient
 import org.apache.commons.net.ftp.FTPReply
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.time.Duration
 
 data class FtpCredentials(
     val host: String,
@@ -165,7 +166,7 @@ class FtpConnectionManager {
             }
             ftp.enterLocalPassiveMode()
             ftp.setFileType(FTP.BINARY_FILE_TYPE)
-            ftp.dataTimeout = 30_000
+            ftp.setDataTimeout(Duration.ofSeconds(30))
             ftp.bufferSize = 64 * 1024
             val restReply = ftp.sendCommand("REST", "0")
             supportsRestart = FTPReply.isPositiveIntermediate(restReply)
