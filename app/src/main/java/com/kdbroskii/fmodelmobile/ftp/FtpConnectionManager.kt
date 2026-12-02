@@ -10,7 +10,6 @@ import org.apache.commons.net.ftp.FTPClient
 import org.apache.commons.net.ftp.FTPReply
 import java.io.IOException
 import java.net.SocketTimeoutException
-import java.time.Duration
 
 data class FtpCredentials(
     val host: String,
@@ -135,7 +134,8 @@ class FtpConnectionManager {
         client ?: throw FtpReplyException("Not connected to the PS4. Open the Connect tab first.")
 
     private fun reconnectOrThrow(cause: IOException?) {
-        val creds = credentials ?: throw (cause ?: FtpReplyException("Not connected to the PS4. Open the Connect tab first."))
+        val creds = credentials
+            ?: throw (cause ?: FtpReplyException("Not connected to the PS4. Open the Connect tab first."))
         closeQuietly()
         try {
             client = openClient(creds)
@@ -147,11 +147,11 @@ class FtpConnectionManager {
 
     private fun openClient(c: FtpCredentials): FTPClient {
         val ftp = FTPClient()
-        ftp.setConnectTimeout(8_000)
-        ftp.setControlEncoding("UTF-8")
+        ftp.connectTimeout = 8_000
+        ftp.controlEncoding = "UTF-8"
         try {
             ftp.connect(c.host, c.port)
-            ftp.setSoTimeout(30_000)
+            ftp.soTimeout = 30_000
             if (!FTPReply.isPositiveCompletion(ftp.replyCode)) {
                 throw FtpReplyException(
                     "The PS4 refused the connection (FTP reply ${ftp.replyCode}). Check that the GoldHEN FTP server is running and the IP and port are correct."
@@ -165,8 +165,8 @@ class FtpConnectionManager {
             }
             ftp.enterLocalPassiveMode()
             ftp.setFileType(FTP.BINARY_FILE_TYPE)
-            ftp.setDataTimeout(Duration.ofSeconds(30))
-            ftp.setBufferSize(64 * 1024)
+            ftp.dataTimeout = 30_000
+            ftp.bufferSize = 64 * 1024
             val restReply = ftp.sendCommand("REST", "0")
             supportsRestart = FTPReply.isPositiveIntermediate(restReply)
             return ftp
