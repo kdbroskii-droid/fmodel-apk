@@ -160,10 +160,14 @@ fun AssetBrowserScreen(app: AppContainer, game: DetectedGame) {
         AssetDetailsDialog(
             asset = asset,
             onDismiss = { selected = null },
-            onSave = {
-                saveTarget = asset
-                selected = null
-                saveLauncher.launch(asset.internalPath.substringAfterLast('/'))
+            onSave = if (asset.containerSource.endsWith(".pak", ignoreCase = true)) {
+                {
+                    saveTarget = asset
+                    selected = null
+                    saveLauncher.launch(asset.internalPath.substringAfterLast('/'))
+                }
+            } else {
+                null
             }
         )
     }
