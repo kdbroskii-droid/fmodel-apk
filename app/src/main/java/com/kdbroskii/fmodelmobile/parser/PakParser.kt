@@ -1,5 +1,6 @@
 package com.kdbroskii.fmodelmobile.parser
 
+import com.kdbroskii.fmodelmobile.data.AssetMetadata
 import com.kdbroskii.fmodelmobile.data.ContainerLoadState
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
