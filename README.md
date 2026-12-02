@@ -27,7 +27,7 @@ Everything shown in the app comes from the archives themselves. No game or asset
 
 ## Status
 
-The first CI build failed on compile errors. Fixes for the FTP listing and FTP client setup are pushed. Remaining errors, if any, show in the "Android build" run log under Actions. Fix them from that log.
+Compile errors are being fixed from CI logs. The most recent run reported one error, which is now fixed. A build that passes produces a debug APK under the `fmodel-mobile-debug` artifact.
 
 ## Read-only guarantee
 
