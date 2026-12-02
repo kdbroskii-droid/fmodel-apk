@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -13,12 +14,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.kdbroskii.fmodelmobile.database.IndexedAssetEntity
 
-/** Everything the index knows about one file. It says plainly that the contents have not been decoded. */
+/**
+ * Everything the index knows about one file. It says plainly that the contents have not been decoded.
+ * [onSave] is shown only when the file can be copied out; the caller decides how.
+ */
 @Composable
-fun AssetDetailsDialog(asset: IndexedAssetEntity, onDismiss: () -> Unit) {
+fun AssetDetailsDialog(
+    asset: IndexedAssetEntity,
+    onDismiss: () -> Unit,
+    onSave: (() -> Unit)? = null
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        dismissButton = onSave?.let { save -> { Button(onClick = save) { Text("Save file") } } },
         title = { Text(asset.assetName.ifEmpty { asset.internalPath.substringAfterLast('/') }) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
