@@ -16,7 +16,7 @@ import com.kdbroskii.fmodelmobile.database.IndexedAssetEntity
 
 /**
  * Everything the index knows about one file. It says plainly that the contents have not been decoded.
- * [onSave] is shown only when the file can be copied out; the caller decides how.
+ * [onSave] adds a "Save file" button when given; the caller decides how the save happens.
  */
 @Composable
 fun AssetDetailsDialog(
@@ -27,7 +27,6 @@ fun AssetDetailsDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
-        dismissButton = onSave?.let { save -> { Button(onClick = save) { Text("Save file") } } },
         title = { Text(asset.assetName.ifEmpty { asset.internalPath.substringAfterLast('/') }) },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -40,6 +39,9 @@ fun AssetDetailsDialog(
                 DetailLine("Status", "Indexed (listed in the archive index). Contents are not decoded.")
                 if (asset.requiresEncryptionKey) {
                     DetailLine("Encryption", "This file's data is encrypted; an AES key would be needed to read it.")
+                }
+                if (onSave != null) {
+                    Button(onClick = onSave, modifier = Modifier.padding(top = 8.dp)) { Text("Save file") }
                 }
             }
         }
