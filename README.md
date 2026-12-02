@@ -1,36 +1,38 @@
 # FModel Mobile
 
-An Android-first companion for inspecting Unreal Engine game containers through a read-only FTP connection.
+Android (Kotlin, Jetpack Compose) explorer for Unreal Engine games on a PS4 running GoldHEN, over a read-only FTP connection.
 
-## Implemented in the current starter build
+## What the app does
 
-- Kotlin + Jetpack Compose Android application.
-- FTP connection form with configurable host, port, username, password, and start directory.
-- Read-only recursive directory scan.
-- Detection of `.pak`, `.utoc`, and `.ucas` files.
-- Results grouped by the first application-folder segment, with file paths and sizes.
-- Search/filter across game folder, filename, and path.
-- Staggered asset-load scheduler foundation: one container at a time, largest known files first, short batches with UI yields, and user-selected game priority.
-- Scan depth and entry-count limits with warnings.
-- No FTP upload, download, rename, delete, or file-write operations.
+- **Connect:** GoldHEN FTP (default port 2121). Optional username and password. The password is never saved. IP, port and username can be remembered.
+- **Browse:** folder listings on the PS4. Read-only.
+- **Scan:** walks a chosen folder for `.pak`, `.utoc` and `.ucas` files and groups them into games. A game is the nearest parent folder with `sce_sys/param.sfo`. Title ID, name and version are read from that file.
+- **Index:** reads the file list of each container straight from the archive over FTP, using ranged reads so multi-gigabyte files are never downloaded whole.
+  - PAK: index versions 1 to 11, with encrypted-index support when an AES key is set.
+  - IoStore (.utoc): directory index for version 1 to 9 containers.
+  - Containers are indexed one at a time (configurable 1 to 4), largest first. Opening a game moves its containers to the front of the queue.
+- **Browse indexed files:** a folder tree per game, with a details view for each file.
+- **Search:** typed words are matched against path words. Order does not matter, and typos are tolerated ("build stair" finds `buildplaceddown-stair`).
+- **Export:** a game's file list as JSON, CSV or TXT, written through the system file picker.
+- **Settings:** batch size, optional AES key (stored only on the device), and clearing saved data.
 
-## Planned next milestones
+Everything shown in the app comes from the archives themselves. No game or asset names are hardcoded.
 
-1. Improve application identification (including parsing `param.sfo` metadata where available).
-2. Add a game details screen that groups all discovered containers for one application.
-3. Connect the staggered scheduler to an Android-compatible Unreal archive parser for supported PAK and IoStore formats. The scheduler is implemented as an engine-independent queue; actual parsing is not yet wired in.
-4. Add asset-tree browsing, search, metadata inspection, and supported previews.
-5. Export asset metadata to JSON, TXT, and CSV; add format-specific exports only when supported by the parser.
-6. Add automated tests and verify builds on physical Android devices.
+## What it does not do yet
 
-## Important limitations
+- It does not decode asset contents. Textures, audio, models and other data are not extracted or previewed.
+- It does not export asset data, only file lists.
+- Encrypted containers need a key that the user has legitimately obtained.
+- Only the file list (the archive index) is read. Compression is not decompressed.
 
-- FTP only exposes paths visible to the FTP service and account.
-- A folder name is a fallback label, not proof of a game's identity.
-- Encrypted containers require keys and mappings that the user is authorized to use.
-- PAK and IoStore support depends on the parser version, game version, mappings, and available codecs.
-- This is an early development build, not a finished FModel replacement or a verified installable APK.
+## Status
+
+This code has been written but not yet compiled or run on a device. The first build is the GitHub Actions workflow in `.github/workflows/android.yml`, which uploads a debug APK. Expect compile errors on the first run and fix them from the build log.
+
+## Read-only guarantee
+
+The FTP layer only connects, logs in, lists directories, changes the restart offset (REST) and retrieves byte ranges (RETR). It has no upload, delete, rename, move or write commands. Do not add any.
 
 ## Build
 
-Open the project in Android Studio and allow Gradle to sync. Build the `app` configuration for an Android device, or run the repository's Android GitHub Actions workflow.
+Open the project in Android Studio and sync Gradle, or run the GitHub Actions workflow to produce a debug APK.
