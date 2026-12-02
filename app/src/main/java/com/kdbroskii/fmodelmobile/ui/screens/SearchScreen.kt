@@ -114,5 +114,7 @@ fun SearchScreen(app: AppContainer) {
         }
     }
 
-    selected?.let { asset -> AssetDetailsDialog(asset) { selected = null } }
+    selected?.let { asset ->
+        AssetDetailsDialog(asset = asset, onDismiss = { selected = null })
+    }
 }
