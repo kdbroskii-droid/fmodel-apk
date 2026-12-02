@@ -150,6 +150,7 @@ fun AppRoot(app: AppContainer) {
                     games = games,
                     scanProgress = scanProgress,
                     onOpenGame = { game ->
+                        app.scheduler.prioritizeGame(game.folderPath)
                         selectedGame = game
                         nav.navigate(NavDestination.GameDetail.route) { launchSingleTop = true }
                     },
