@@ -20,6 +20,7 @@ internal class PakFooter(
 )
 
 internal class PakEntry(
+    val offset: Long,
     val size: Long,
     val uncompressedSize: Long,
     val compressionIndex: Int,
@@ -70,6 +71,13 @@ internal fun findPakFooter(tail: ByteArray, fileSize: Long): PakFooter? {
         m--
     }
     return null
+}
+
+/** Name of the compression method an entry uses, or null when it is stored uncompressed. */
+internal fun compressionNameFor(footer: PakFooter, index: Int): String? {
+    if (index == 0) return null
+    return footer.compressionNames.getOrNull(index - 1)
+        ?: if (index == 1) "Zlib" else "Unknown($index)"
 }
 
 /** Reads the file table of Unreal Engine .pak archives (versions 1 to 11). Index only: no file contents are decoded. */
@@ -145,6 +153,18 @@ class PakParser(private val keys: KeyProvider = NoKeys) : UnrealParser {
         false
     }
 
+    private fun assetFor(req: ParseRequest, footer: PakFooter, path: String, entry: PakEntry): AssetMetadata =
+        makeAsset(
+            path,
+            entry.uncompressedSize,
+            if (entry.compressionIndex != 0) entry.size else null,
+            req.container.path,
+            entry.encrypted
+        ).copy(
+            dataOffset = entry.offset,
+            compression = compressionNameFor(footer, entry.compressionIndex)
+        )
+
     /** Versions 1-9: the index is a flat list of (file name, entry). */
     private suspend fun indexLegacy(req: ParseRequest, footer: PakFooter, index: ByteArray, emitter: BatchEmitter) {
         val r = LeReader(index)
@@ -155,15 +175,7 @@ class PakParser(private val keys: KeyProvider = NoKeys) : UnrealParser {
             val name = r.fstring()
             val entry = readLegacyEntry(r, footer.version)
             if (entry.deleted) continue
-            emitter.add(
-                makeAsset(
-                    PathUtil.join(prefix, "", name),
-                    entry.uncompressedSize,
-                    if (entry.compressionIndex != 0) entry.size else null,
-                    req.container.path,
-                    entry.encrypted
-                )
-            )
+            emitter.add(assetFor(req, footer, PathUtil.join(prefix, "", name), entry))
         }
     }
 
@@ -216,22 +228,14 @@ class PakParser(private val keys: KeyProvider = NoKeys) : UnrealParser {
                 val location = d.i32()
                 val entry: PakEntry? = if (location >= 0) decodeEncodedEntry(encoded, location) else files.getOrNull(-(location + 1))
                 if (entry == null || entry.deleted) continue
-                emitter.add(
-                    makeAsset(
-                        PathUtil.join(prefix, dirName, fileName),
-                        entry.uncompressedSize,
-                        if (entry.compressionIndex != 0) entry.size else null,
-                        req.container.path,
-                        entry.encrypted
-                    )
-                )
+                emitter.add(assetFor(req, footer, PathUtil.join(prefix, dirName, fileName), entry))
             }
         }
     }
 
     /** Full (unpacked) FPakEntry record as stored in pre-v10 indexes. */
     private fun readLegacyEntry(r: LeReader, version: Int): PakEntry {
-        r.i64() // offset
+        val offset = r.i64()
         val size = r.i64()
         val uncompressed = r.i64()
         val compression = r.i32()
@@ -250,7 +254,7 @@ class PakParser(private val keys: KeyProvider = NoKeys) : UnrealParser {
             deleted = (flags and 2) != 0
             r.skip(4) // compression block size
         }
-        return PakEntry(size, uncompressed, compression, encrypted, deleted)
+        return PakEntry(offset, size, uncompressed, compression, encrypted, deleted)
     }
 
     /** Bit-packed FPakEntry used by v10+ (see FPakFile::DecodePakEntry in Unreal Engine). */
@@ -265,13 +269,13 @@ class PakParser(private val keys: KeyProvider = NoKeys) : UnrealParser {
         val offset32 = (value and (1L shl 31)) != 0L
         val uncompressed32 = (value and (1L shl 30)) != 0L
         val size32 = (value and (1L shl 29)) != 0L
-        if (offset32) bb.getInt() else bb.getLong()
+        val entryOffset = if (offset32) bb.getInt().toLong() and 0xFFFFFFFFL else bb.getLong()
         val uncompressed = if (uncompressed32) bb.getInt().toLong() and 0xFFFFFFFFL else bb.getLong()
         val size = if (compression != 0) {
             if (size32) bb.getInt().toLong() and 0xFFFFFFFFL else bb.getLong()
         } else {
             uncompressed
         }
-        return PakEntry(size, uncompressed, compression, encrypted, false)
+        return PakEntry(entryOffset, size, uncompressed, compression, encrypted, false)
     }
 }
