@@ -107,5 +107,9 @@ data class AssetMetadata(
     val compressedSize: Long?,
     val containerSource: String,
     val stage: AssetProcessingStage,
-    val requiresEncryptionKey: Boolean = false
+    val requiresEncryptionKey: Boolean = false,
+    /** Byte offset of this entry's record inside the .pak file (PAK only). Used to save the file. */
+    val dataOffset: Long? = null,
+    /** Compression method name from the pak footer, such as "Zlib", or null when stored uncompressed. */
+    val compression: String? = null
 )
