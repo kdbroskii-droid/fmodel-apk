@@ -12,6 +12,7 @@ Android (Kotlin, Jetpack Compose) explorer for Unreal Engine games on a PS4 runn
   - IoStore (.utoc): directory index for version 1 to 9 containers.
   - Containers are indexed one at a time (configurable 1 to 4), largest first. Opening a game moves its containers to the front of the queue.
 - **Browse indexed files:** a folder tree per game, with a details view for each file.
+- **Save file (PAK):** copies a file's original bytes out of a `.pak` to your phone through the system file picker. Supports stored entries and zlib-compressed entries, and AES-encrypted entries when a key is set. Other compression methods are reported as unsupported.
 - **Search:** typed words are matched against path words. Order does not matter, and typos are tolerated ("build stair" finds `buildplaceddown-stair`).
 - **Export:** a game's file list as JSON, CSV or TXT, written through the system file picker.
 - **Settings:** batch size, optional AES key (stored only on the device), and clearing saved data.
@@ -20,14 +21,14 @@ Everything shown in the app comes from the archives themselves. No game or asset
 
 ## What it does not do yet
 
-- It does not decode asset contents. Textures, audio, models and other data are not extracted or previewed.
-- It does not export asset data, only file lists.
+- It does not decode asset contents. Textures, audio, models and other data are not converted to PNG, WAV or GLB.
+- Saving works for `.pak` containers only. `.utoc`/`.ucas` (IoStore) files cannot be saved yet.
+- Oodle, LZ4 and Gzip compression are not supported.
 - Encrypted containers need a key that the user has legitimately obtained.
-- Only the file list (the archive index) is read. Compression is not decompressed.
 
 ## Status
 
-Compile errors are being fixed from CI logs. The most recent run reported one error, which is now fixed. A build that passes produces a debug APK under the `fmodel-mobile-debug` artifact.
+Compile errors are fixed from CI logs as they appear. Saving files is new and has not yet been tested against a real archive. Test it on one small `.pak`, then compare the saved file to the original.
 
 ## Read-only guarantee
 
