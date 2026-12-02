@@ -16,7 +16,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.compose.ui.unit.dp
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.kdbroskii.fmodelmobile.data.DetectedGame
@@ -40,6 +39,8 @@ import com.kdbroskii.fmodelmobile.ui.screens.HomeScreen
 import com.kdbroskii.fmodelmobile.ui.screens.SearchScreen
 import com.kdbroskii.fmodelmobile.ui.screens.SettingsScreen
 import com.kdbroskii.fmodelmobile.ui.theme.FModelMobileTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -63,27 +64,24 @@ fun AppRoot(app: AppContainer) {
     var games by remember { mutableStateOf<List<DetectedGame>>(emptyList()) }
     var selectedGame by remember { mutableStateOf<DetectedGame?>(null) }
     var scanProgress by remember { mutableStateOf<GameScanner.ScanProgress?>(null) }
-    var scanJobActive by remember { mutableStateOf(false) }
-    var scanJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var scanJob by remember { mutableStateOf<Job?>(null) }
 
+    // Load saved games once and resume indexing whatever was left unfinished.
     LaunchedEffect(Unit) {
         games = app.gameRepository.getSavedGames()
         app.scheduler.enqueue(games.flatMap { it.containers })
     }
 
     fun startScan(path: String) {
-        scanJobActive = true
         scanJob = scope.launch {
             try {
                 val found = app.gameRepository.scan(path) { scanProgress = it }
                 games = found
                 app.scheduler.enqueue(found.flatMap { it.containers })
                 nav.navigate(NavDestination.Games.route) { launchSingleTop = true }
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 scanProgress = GameScanner.ScanProgress.Cancelled
                 throw e
-            } finally {
-                scanJobActive = false
             }
         }
     }
@@ -98,7 +96,6 @@ fun AppRoot(app: AppContainer) {
                         selected = current == dest.route,
                         onClick = {
                             nav.navigate(dest.route) {
-                                popUpTo(NavDestination.Home.route) { saveState = false }
                                 launchSingleTop = true
                             }
                         },
