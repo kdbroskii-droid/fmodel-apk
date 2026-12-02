@@ -66,10 +66,10 @@ fun AppRoot(app: AppContainer) {
     var scanProgress by remember { mutableStateOf<GameScanner.ScanProgress?>(null) }
     var scanJob by remember { mutableStateOf<Job?>(null) }
 
-    // Load saved games once and resume indexing whatever was left unfinished.
+    // Load saved games once. Indexing is resumed only after FTP reconnects successfully.
+    // Starting it before connecting would mark every saved container as failed.
     LaunchedEffect(Unit) {
         games = app.gameRepository.getSavedGames()
-        app.scheduler.enqueue(games.flatMap { it.containers })
     }
 
     fun startScan(path: String) {
@@ -136,6 +136,7 @@ fun AppRoot(app: AppContainer) {
                     isConnected = isConnected,
                     onConnected = {
                         isConnected = true
+                        app.scheduler.enqueue(games.flatMap { it.containers })
                         nav.navigate(NavDestination.Browser.route) { launchSingleTop = true }
                     },
                     onDisconnected = { isConnected = false }
