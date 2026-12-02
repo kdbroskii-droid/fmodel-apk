@@ -1,5 +1,6 @@
 package com.kdbroskii.fmodelmobile.parser
 
+import com.kdbroskii.fmodelmobile.data.AssetMetadata
 import com.kdbroskii.fmodelmobile.data.ContainerType
 import com.kdbroskii.fmodelmobile.data.DetectedContainer
 import com.kdbroskii.fmodelmobile.ftp.FtpByteSource
